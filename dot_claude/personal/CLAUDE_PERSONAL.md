@@ -33,7 +33,9 @@
 - Always validate manifests with `kubectl kustomize` before committing
 - Terraform/Terragrunt の plan/apply は `/terraform-plan`, `/terraform-apply` skill を使用する（ログ保存・検証・記録投稿を一貫して行うため）
 - 参照系コマンドは Claude Code が実行して内容を確認する（`kubectl get/describe`, `aws ... describe`, `git log/diff` 等）
-- 更新系コマンドは原則ユーザーが実行する（`kubectl apply/delete`, `git push` 等）。内容によっては Claude に対応を依頼してもよい（例: terraform/terragrunt apply は `/terraform-apply` skill 経由）
+- 更新系コマンドは原則ユーザーが実行する（`kubectl apply/delete` 等）。内容によっては Claude に対応を依頼してもよい（例: terraform/terragrunt apply は `/terraform-apply` skill 経由）
+  - 例外: `git add` / `git commit` / `git push` / `gh pr create` は Claude が PR 作成まで実行してよい。force push と merge（`gh pr merge`）は人間が行う
+- AWS CLI / Terraform が SSO 認証待ちのときは、Claude が `aws sso login` を実行してよい。実行前に必ずユーザーへ許可を求める
 - prd 環境への exec / write / 破壊的コマンド（`kubectl exec`, `delete`, `apply` 等）は実行前に必ずユーザーへ確認する。先に dev/stg または read-only の代替を提示する
 - 破壊的・インフラ変更は、レビューして1つずつ実行できるようリソースごとの個別コマンドで提示する。依頼がない限りスクリプトにまとめない
 
