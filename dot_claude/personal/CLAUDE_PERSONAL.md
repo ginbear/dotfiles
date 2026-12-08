@@ -15,6 +15,7 @@
 - 複数環境（dev/stg/prd）にまたがる変更では、各環境の現在値を git 上で確認してから diff を作成する（実態と乖離していないか検証）
 - 同じリポジトリで並行してPRを進める場合、branchごとに `git worktree add` で作業ディレクトリを分ける
 - worktree の命名規則: `<repo>-worktrees/<branch-name>`（ghq root 配下に置く。`ghq list` に出るのは意図通り — branchへすぐ切り替えられる利点を優先する）
+- worktree 作成直後に、その worktree で `mise trust` を実行する（未 trust だと `.mise.toml` を読めず terragrunt が失敗する）
 - dotfiles リポジトリは worktree 対象外にする（`~/.local/share/chezmoi` は ghq 上の main checkout を指すシンボリックリンクのため、worktree で編集しても `chezmoi apply` に反映されない）
 
 ## Investigation
@@ -37,6 +38,7 @@
   - 例外: `git add` / `git commit` / `git push` / `gh pr create` は Claude が PR 作成まで実行してよい。force push と merge（`gh pr merge`）は人間が行う
 - AWS CLI / Terraform が SSO 認証待ちのときは、Claude が `aws sso login` を実行してよい。実行前に必ずユーザーへ許可を求める
 - prd 環境への exec / write / 破壊的コマンド（`kubectl exec`, `delete`, `apply` 等）は実行前に必ずユーザーへ確認する。先に dev/stg または read-only の代替を提示する
+- macOS の zsh/BSD で動くコマンドを書く。glob と変数は引用符で囲み、grep/sed の `\s` は使わず `[[:space:]]` を使う
 - 破壊的・インフラ変更は、レビューして1つずつ実行できるようリソースごとの個別コマンドで提示する。依頼がない限りスクリプトにまとめない
 
 ## Code Style
