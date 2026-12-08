@@ -11,6 +11,9 @@
       "Bash(git log *)",
       "Bash(git branch)",
       "Bash(git branch *)",
+      "Bash(git add *)",
+      "Bash(git commit *)",
+      "Bash(git push *)",
       "Bash(ls *)",
       "Bash(tree *)",
       "Bash(pwd)",
@@ -75,8 +78,17 @@
       "mcp__claude_ai_Notion__notion-query-data-sources",
       "mcp__claude_ai_Notion__notion-query-meeting-notes"
     ],
+    "ask": [
+      "Bash(aws sso login)",
+      "Bash(aws sso login *)"
+    ],
     "deny": [
-      "Edit(~/.claude/**)"
+      "Edit(~/.claude/**)",
+      "Bash(git push --force *)",
+      "Bash(git push -f *)",
+      "Bash(git push * --force*)",
+      "Bash(git push * -f)",
+      "Bash(gh pr merge *)"
     ]
   },
   "language": "Japanese",

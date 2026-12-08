@@ -15,12 +15,14 @@
 - 複数環境（dev/stg/prd）にまたがる変更では、各環境の現在値を git 上で確認してから diff を作成する（実態と乖離していないか検証）
 - 同じリポジトリで並行してPRを進める場合、branchごとに `git worktree add` で作業ディレクトリを分ける
 - worktree の命名規則: `<repo>-worktrees/<branch-name>`（ghq root 配下に置く。`ghq list` に出るのは意図通り — branchへすぐ切り替えられる利点を優先する）
+- worktree 作成直後に、その worktree で `mise trust` を実行する（未 trust だと `.mise.toml` を読めず terragrunt が失敗する）
 - dotfiles リポジトリは worktree 対象外にする（`~/.local/share/chezmoi` は ghq 上の main checkout を指すシンボリックリンクのため、worktree で編集しても `chezmoi apply` に反映されない）
 
 ## Investigation
 
 - 根本原因は根拠（Datadog/kubectl/docs）で検証してから断定する。弱いシグナル1つで環境・対象を早期に絞り込まない
-- 仮説には「何が観測されれば反証されるか」を併記し、確信度をキャリブレーションして述べる
+- 各所見に [confirmed] / [likely] / [hypothesis] を付け、根拠のコマンド出力かログを併記する。仮説には「何が観測されれば反証されるか」も併記する
+- 最初の症状で止めず、引き金（trigger）まで掘る。届かない場合は不足している根拠を列挙する
 - 検証していないことは「未確認」と明示し、確認コマンドか公式ソース（docs / NVD / GitHub Advisory 等）を併記する
 - kubectl の出力を部分的に見て「正常」と断言しない。「動いている」と報告する前に、Pod の STATUS が Running かつ READY が期待値であることを確認する
 - ユーザーが指定した CVE 番号は正確にそのまま使う。類似の CVE に勝手に置き換えない
@@ -33,8 +35,11 @@
 - Always validate manifests with `kubectl kustomize` before committing
 - Terraform/Terragrunt の plan/apply は `/terraform-plan`, `/terraform-apply` skill を使用する（ログ保存・検証・記録投稿を一貫して行うため）
 - 参照系コマンドは Claude Code が実行して内容を確認する（`kubectl get/describe`, `aws ... describe`, `git log/diff` 等）
-- 更新系コマンドは原則ユーザーが実行する（`kubectl apply/delete`, `git push` 等）。内容によっては Claude に対応を依頼してもよい（例: terraform/terragrunt apply は `/terraform-apply` skill 経由）
+- 更新系コマンドは原則ユーザーが実行する（`kubectl apply/delete` 等）。内容によっては Claude に対応を依頼してもよい（例: terraform/terragrunt apply は `/terraform-apply` skill 経由）
+  - 例外: `git add` / `git commit` / `git push` / `gh pr create` は Claude が PR 作成まで実行してよい。force push と merge（`gh pr merge`）は人間が行う
+- AWS CLI / Terraform が SSO 認証待ちのときは、Claude が `aws sso login` を実行してよい。実行前に必ずユーザーへ許可を求める
 - prd 環境への exec / write / 破壊的コマンド（`kubectl exec`, `delete`, `apply` 等）は実行前に必ずユーザーへ確認する。先に dev/stg または read-only の代替を提示する
+- macOS の zsh/BSD で動くコマンドを書く。glob と変数は引用符で囲み、grep/sed の `\s` は使わず `[[:space:]]` を使う
 - 破壊的・インフラ変更は、レビューして1つずつ実行できるようリソースごとの個別コマンドで提示する。依頼がない限りスクリプトにまとめない
 
 ## Code Style
