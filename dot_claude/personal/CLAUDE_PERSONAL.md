@@ -37,7 +37,11 @@
 - 参照系コマンドは Claude Code が実行して内容を確認する（`kubectl get/describe`, `aws ... describe`, `git log/diff` 等）
 - 更新系コマンドは原則ユーザーが実行する（`kubectl apply/delete` 等）。内容によっては Claude に対応を依頼してもよい（例: terraform/terragrunt apply は `/terraform-apply` skill 経由）
   - 例外: `git add` / `git commit` / `git push` / `gh pr create` は Claude が PR 作成まで実行してよい。force push と merge（`gh pr merge`）は人間が行う
-- AWS CLI / Terraform が SSO 認証待ちのときは、Claude が `aws sso login` を実行してよい。実行前に必ずユーザーへ許可を求める
+- SSO 認証切れ（`aws sts get-caller-identity` 失敗、`Token has expired` 等）のときは、ユーザーに実行を頼まず Claude が `aws sso login --profile <profile>` を Bash ツールで直接実行する
+  - 許可の確認はテキストで聞かない。permissions の `ask` プロンプトに任せる
+  - 全 profile が同じ `sso_session` を共有しているので、どの profile で 1 回 login すれば足りる
+  - コマンドは前置きなしの素の `aws sso login ...` で実行する（ask ルールに一致させるため）
+  - `! aws sso login ...` をユーザーに促す文は出さない（CLAUDE_TEAM.md の「ユーザーに促す」より優先する）
 - prd 環境への exec / write / 破壊的コマンド（`kubectl exec`, `delete`, `apply` 等）は実行前に必ずユーザーへ確認する。先に dev/stg または read-only の代替を提示する
 - macOS の zsh/BSD で動くコマンドを書く。glob と変数は引用符で囲み、grep/sed の `\s` は使わず `[[:space:]]` を使う
 - 破壊的・インフラ変更は、レビューして1つずつ実行できるようリソースごとの個別コマンドで提示する。依頼がない限りスクリプトにまとめない
