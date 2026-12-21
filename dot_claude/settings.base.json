@@ -186,6 +186,12 @@
   "env": {
     "CLAUDE_CODE_PLUGIN_DIRS": "~/.claude/mods/session-links"
   },
+  "sandbox": {
+    "filesystem": {
+      "allowRead": ["~/.aws"],
+      "allowWrite": ["~/.aws/sso/cache", "~/.aws/cli/cache"]
+    }
+  },
   "enabledPlugins": {
     "sre-incident-team@wevox-sre-tools": true,
     "wevox-sre-tools@wevox-sre-tools": true
