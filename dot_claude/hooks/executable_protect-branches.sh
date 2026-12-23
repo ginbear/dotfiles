@@ -387,17 +387,7 @@ while [[ "$rest" =~ $add_re ]]; do
   fi
 done
 
-# Check 6: Block in-place rewrites and interpreter heredocs (use Edit / Write)
-if [[ "$SCAN_NORM" =~ ${CMD_START}(xargs[[:space:]]+)?(sed|perl)([[:space:]]+-[^[:space:]]*)*[[:space:]]+(-[a-zA-Z]*i[a-zA-Z]*|--in-place) ]]; then
-  echo "BLOCKED: in-place rewrite (sed -i / perl -i) is not allowed. Use the Edit / Write tools." >&2
-  exit 2
-fi
-if [[ "$SCAN_NORM" =~ ${CMD_START}(python3?|ruby|perl|node)([[:space:]]+-)?[[:space:]]*\<\< ]]; then
-  echo "BLOCKED: interpreter heredoc is not allowed. File edits: use Edit / Write. Read-only parsing: use a one-liner (python3 -c / jq)." >&2
-  exit 2
-fi
-
-# Check 7: Block commits with unformatted Terragrunt HCL
+# Check 6: Block commits with unformatted Terragrunt HCL
 if [[ "$SCAN_NORM" == *"git commit"* ]]; then
   if [[ $REPO_UNRESOLVED -eq 1 ]]; then
     echo "BLOCKED: $UNRESOLVED_MSG" >&2
