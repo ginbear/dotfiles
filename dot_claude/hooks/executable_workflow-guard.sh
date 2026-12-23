@@ -70,8 +70,8 @@ if [[ "$SCAN" =~ $push_re ]]; then
 fi
 
 # 本文は heredoc や --body-file にあるので、メンションだけは元のコマンドと本文ファイルを走査する。
-gh_body_re="${START}gh[[:space:]]+((pr|issue)[[:space:]]+(create|edit|comment|review)|api)([[:space:]]|$)"
-if [[ "$COMMAND" =~ $gh_body_re ]]; then
+gh_body_re="${START}gh[[:space:]]+((pr|issue)[[:space:]]+(create|edit|comment|review)([[:space:]]|$)|api([[:space:]][^;&|]*)?[[:space:]](-f|-F|--field|--raw-field|--input|-X|--method)([[:space:]=]|$))"
+if [[ "$SCAN" =~ $gh_body_re ]]; then
   # --jq / -q の式（`@tsv` 等）は本文ではないので除く。
   BODY="$COMMAND"
   jq_re="(^|[[:space:]])(--jq|-q)[=[:space:]]+('[^']*'|\"[^\"]*\"|[^[:space:]]+)"
@@ -85,6 +85,10 @@ if [[ "$COMMAND" =~ $gh_body_re ]]; then
     [[ -f "$f" ]] && BODY="${BODY}${NL}$(cat "$f")"
     rest="${rest#*"${BASH_REMATCH[0]}"}"
   done
+  # コードブロックとコードスパン内は通知されない。jq の @tsv 等も本文のメンションではない。
+  BODY=$(printf '%s\n' "$BODY" \
+    | awk '/^[[:space:]]*```/ { fence = !fence; next } !fence' \
+    | sed -E 's/`[^`]*`//g; s/@(tsv|csv|json|sh|base64d?|html|uri|text)([^[:alnum:]_-]|$)/\2/g')
   # メール・action@v4・body=@file・@{u} は前後の文字で除外する。
   mention_re="(^|[^[:alnum:]_.=/@-])@([A-Za-z0-9][A-Za-z0-9-]*(/[A-Za-z0-9._-]+)?)"
   if [[ "$BODY" =~ $mention_re ]]; then
