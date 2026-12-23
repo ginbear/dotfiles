@@ -61,23 +61,59 @@ strip_heredoc_bodies() {
 SCAN_CMD=$(strip_heredoc_bodies "$COMMAND")
 
 # git -C / cd は区切り文字（行頭・; & | (・改行）の直後に来た場合のみ拾う。commit メッセージ中の地の文と誤認しないため。
-RAW_TARGET=""
-if [[ "$SCAN_CMD" =~ (^|[\;\&\|\(]|${NL})[[:space:]]*git[[:space:]]+-C[[:space:]]+([^[:space:]]+) ]]; then
-  RAW_TARGET="${BASH_REMATCH[2]}"
-elif [[ "$SCAN_CMD" =~ (^|[\;\&\|\(]|${NL})[[:space:]]*cd[[:space:]]+([^[:space:];&]+) ]]; then
-  RAW_TARGET="${BASH_REMATCH[2]}"
-fi
+SEP="(^|[\;\&\|\(]|${NL})[[:space:]]*"
+c_re="${SEP}git[[:space:]]+-C[[:space:]]+([^[:space:]]+)([[:space:]]+-c[[:space:]]+[^[:space:]]+)*[[:space:]]+(commit|push)"
+cd_re="${SEP}cd[[:space:]]+([^[:space:];&|)]+)"
+
+# 最初の commit / push / 投稿より前の部分。そこまでの cd を順に辿る。
+HEAD_PART="$SCAN_CMD"
+for verb in "git commit" "git push" "gh pr create" "gh pr edit" "gh pr comment" "gh issue create" "gh issue edit" "gh issue comment" "gh release create"; do
+  HEAD_PART="${HEAD_PART%%"$verb"*}"
+done
 
 # -C/cd 指定なし = cwd がそのまま対象。指定はあるが解決不能、は cwd で代用してよい根拠が無い（別ケース）。
 REPO_UNRESOLVED=0
-if [[ -z "$RAW_TARGET" ]]; then
-  TARGET_DIR="$HOOK_CWD"
-elif RESOLVED=$(resolve_target_dir "$RAW_TARGET" "$SCAN_CMD" "$HOOK_CWD"); then
-  TARGET_DIR="$RESOLVED"
+RAW_TARGET=""
+TARGET_DIR="$HOOK_CWD"
+apply_target() {
+  local raw="$1" resolved
+  RAW_TARGET="$raw"
+  # 解決できない cd の後の相対 cd は、引き続き解決不能。
+  [[ $REPO_UNRESOLVED -eq 1 && ! "$raw" =~ ^[\"\']?[/~\$] ]] && return
+  if resolved=$(resolve_target_dir "$raw" "$SCAN_CMD" "$TARGET_DIR"); then
+    TARGET_DIR="$resolved"
+    REPO_UNRESOLVED=0
+  else
+    REPO_UNRESOLVED=1
+  fi
+}
+if [[ "$SCAN_CMD" =~ $c_re ]]; then
+  apply_target "${BASH_REMATCH[2]}"
 else
-  REPO_UNRESOLVED=1
-  TARGET_DIR="/nonexistent-org-term-scan-target"
+  rest="$HEAD_PART"
+  while [[ "$rest" =~ $cd_re ]]; do
+    cd_arg="${BASH_REMATCH[2]}"
+    rest="${rest#*"${BASH_REMATCH[0]}"}"
+    apply_target "$cd_arg"
+  done
 fi
+[[ $REPO_UNRESOLVED -eq 1 ]] && TARGET_DIR="/nonexistent-org-term-scan-target"
+
+# 同じコマンド内の代入を辿って先頭の変数を置き換える。実在は確かめない。
+expand_var() {
+  local v="$1" name suffix i pattern
+  v="${v//[\"\']/}"
+  for i in 1 2 3; do
+    [[ "$v" =~ ^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?(.*)$ ]] || break
+    name="${BASH_REMATCH[1]}"
+    suffix="${BASH_REMATCH[2]}"
+    pattern="(^|[;&|]|[[:space:]])${name}=(\"[^\"]*\"|'[^']*'|[^[:space:];&|]+)"
+    [[ "$SCAN_CMD" =~ $pattern ]] || break
+    v="${BASH_REMATCH[2]//[\"\']/}${suffix}"
+  done
+  [[ "$v" == "~"* ]] && v="${HOME}${v#\~}"
+  printf '%s' "$v"
+}
 
 UNRESOLVED_MSG="コミット/push 対象のリポジトリを解決できませんでした（-C/cd の指定先 '${RAW_TARGET}' をこのコマンド内で解決できません）。安全側でブロックします。実パスを指定するか、同じコマンド内で変数を代入してから実行してください。"
 
@@ -89,7 +125,14 @@ CMD_START="(^|[;&|(]|${NL})[[:space:]]*"
 
 # Check 1: Block git commit on protected branches
 CONFIG="$HOME/.claude/protected-branches"
-if [[ "$NORMALIZED" == *"git commit"* ]] && [[ -f "$CONFIG" ]]; then
+# commit より前に作業ブランチを作るコマンドは、実行前のブランチでは判定できないので通す。
+NEW_BRANCH=""
+new_re="git[[:space:]]+(switch([[:space:]]+-q)?[[:space:]]+(-c|--create)|checkout([[:space:]]+-q)?[[:space:]]+-b|worktree[[:space:]]+add[^;&|${NL}]*[[:space:]]-b)[[:space:]]+([^[:space:];&|]+)"
+[[ "${SCAN_NORM%%git commit*}" =~ $new_re ]] && NEW_BRANCH="${BASH_REMATCH[5]}"
+if [[ -n "$NEW_BRANCH" && -f "$CONFIG" ]] && grep -qxF -- "$NEW_BRANCH" "$CONFIG"; then
+  NEW_BRANCH=""
+fi
+if [[ "$NORMALIZED" == *"git commit"* && -z "$NEW_BRANCH" && -f "$CONFIG" ]]; then
   if [[ $REPO_UNRESOLVED -eq 1 ]]; then
     echo "BLOCKED: $UNRESOLVED_MSG" >&2
     exit 2
@@ -122,8 +165,46 @@ if [[ "$SCAN_NORM" == *"git add"* ]]; then
   fi
 fi
 
-# Check 3: Block git clone (use ghq get instead)
-if [[ "$SCAN_NORM" == *"git clone"* ]]; then
+# Check 3: Block git clone (use ghq get instead). 一時領域への clone は ghq の管理対象外なので通す。
+is_temp_path() {
+  local p="$1"
+  [[ "$p" == *".."* ]] && return 1
+  [[ -n "${TMPDIR:-}" && "$p" == "${TMPDIR%/}"/* ]] && return 0
+  [[ "$p" == '$TMPDIR'* || "$p" == '${TMPDIR}'* || "$p" == /tmp/claude* || "$p" == /private/tmp/claude* ]]
+}
+only_temp_clones() {
+  local rest="$SCAN_NORM" before="" dest dir tok found=0
+  local clone_re="git[[:blank:]]+clone(([[:blank:]]+[^[:space:];&|)]+)*)"
+  while [[ "$rest" =~ $clone_re ]]; do
+    local args="${BASH_REMATCH[1]}" match="${BASH_REMATCH[0]}"
+    before="${before}${rest%%"$match"*}"
+    rest="${rest#*"$match"}"
+    found=1
+    dest=""
+    set -f
+    for tok in $args; do
+      [[ "$tok" == -* || "$tok" == *">"* ]] || dest="$tok"
+    done
+    set +f
+    dir="$HOOK_CWD"
+    local scan="$before"
+    while [[ "$scan" =~ $cd_re ]]; do
+      local arg="${BASH_REMATCH[2]}"
+      scan="${scan#*"${BASH_REMATCH[0]}"}"
+      arg=$(expand_var "$arg")
+      if [[ "$arg" == /* || "$arg" == '$'* ]]; then dir="$arg"; else dir="${dir%/}/$arg"; fi
+    done
+    if [[ "$dest" == *"://"* || "$dest" == git@* || "$dest" == *.git ]]; then
+      dest="$dir"
+    else
+      dest=$(expand_var "$dest")
+      [[ "$dest" == /* || "$dest" == '$'* ]] || dest="${dir%/}/$dest"
+    fi
+    is_temp_path "$dest" || return 1
+  done
+  (( found ))
+}
+if [[ "$SCAN_NORM" == *"git clone"* ]] && ! only_temp_clones; then
   echo "BLOCKED: git clone is not allowed. Use 'ghq get <repo>' instead." >&2
   exit 2
 fi
@@ -160,6 +241,11 @@ collect_gh_repo_slugs() {
     # gh は重複フラグの最後の値を採るが、ここでは最初しか見ない。重複時は判定に使わず必ず検査させる。
     nflags=$(printf '%s' "$seg" | grep -o -E '(^|[[:space:]])(--repo[=[:space:]]|-R)' | wc -l | tr -d '[:space:]')
     [[ "$nflags" -gt 1 ]] && val=""
+    # 同じコマンド内で1回だけ代入された変数は解決する。複数回の代入はどれが効くか分からない。
+    if [[ "$val" =~ ^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?$ ]]; then
+      local name="${BASH_REMATCH[1]}"
+      [[ $(printf '%s' "$SCAN_CMD" | grep -o -E "(^|[;&|[:space:]])${name}=" | wc -l | tr -d '[:space:]') == 1 ]] && val=$(expand_var "$val")
+    fi
     # 変数展開などで静的に解決できない値は、非公開 org 判定に使わず必ず検査させる。
     [[ "$val" =~ [^A-Za-z0-9._/-] ]] && val=""
     GH_REPO_SLUGS+=("$val")
@@ -176,6 +262,21 @@ if command -v org-term-scan >/dev/null 2>&1; then
      || "$NORMALIZED" == *"gh release create"* ]]; then
     collect_gh_repo_slugs "$SCAN_CMD"
 
+    # --body-file / -F で渡す本文はコマンド文字列に現れないので、中身も検査対象に足す。
+    SCAN_TEXT="$COMMAND"
+    bsnl=$'\\\n'
+    file_re="(^|[[:space:]])(--body-file|--file|-F)(=|[[:space:]]+)(\"[^\"]*\"|'[^']*'|[^[:space:]]+)"
+    while IFS= read -r seg; do
+      [[ "$seg" =~ (git[[:space:]].*commit|(pr|issue|release)[[:space:]]+(create|edit|comment)) ]] || continue
+      while [[ "$seg" =~ $file_re ]]; do
+        body_file="${BASH_REMATCH[4]}"
+        seg="${seg#*"${BASH_REMATCH[0]}"}"
+        body_file=$(expand_var "$body_file")
+        [[ "$body_file" == /* ]] || body_file="${TARGET_DIR%/}/${body_file}"
+        [[ -f "$body_file" ]] && SCAN_TEXT="${SCAN_TEXT}${NL}$(cat "$body_file")"
+      done
+    done < <(printf '%s\n' "${SCAN_CMD//"$bsnl"/ }" | tr ';&|' $'\n\n\n')
+
     # 対象ごとに1回ずつ検査し、1つでも引っかかればブロックする。全ての対象が非公開 org のときだけ素通りする。
     DIR_SCAN=1
     if [[ $GH_TRIGGERS -gt 0 && $GH_UNANCHORED -eq 0 \
@@ -185,7 +286,7 @@ if command -v org-term-scan >/dev/null 2>&1; then
     fi
 
     for SLUG in ${GH_REPO_SLUGS[@]+"${GH_REPO_SLUGS[@]}"}; do
-      if ! HITS=$(printf '%s' "$COMMAND" | org-term-scan --text --repo-slug "$SLUG" 2>&1); then
+      if ! HITS=$(printf '%s' "$SCAN_TEXT" | org-term-scan --text --repo-slug "$SLUG" 2>&1); then
         echo "BLOCKED: $HITS" >&2
         exit 2
       fi
@@ -193,7 +294,7 @@ if command -v org-term-scan >/dev/null 2>&1; then
 
     # 未解決時は $TARGET_DIR がダミーパスなので、org-term-scan 側の非公開 org 判定は必ず失敗し無条件でスキャンされる。
     if [[ $DIR_SCAN -eq 1 ]]; then
-      if ! HITS=$(printf '%s' "$COMMAND" | org-term-scan --text --repo "$TARGET_DIR" 2>&1); then
+      if ! HITS=$(printf '%s' "$SCAN_TEXT" | org-term-scan --text --repo "$TARGET_DIR" 2>&1); then
         echo "BLOCKED: $HITS" >&2
         if [[ $REPO_UNRESOLVED -eq 1 ]]; then
           echo "" >&2
@@ -231,10 +332,28 @@ if command -v org-term-scan >/dev/null 2>&1; then
 fi
 
 # Check 5: Block staging everything at once
-if [[ "$SCAN_NORM" =~ ${CMD_START}git[[:space:]]+add([[:space:]]+[^[:space:]\;\&\|]+)*[[:space:]]+(\.|-A|--all|:/)([[:space:]\;\&\|\)]|$) ]]; then
-  echo "BLOCKED: git add -A / git add . is not allowed. Stage files by path." >&2
-  exit 2
-fi
+add_re="${CMD_START}git[[:blank:]]+add(([[:blank:]]+[^[:space:];&|)]+)*)"
+rest="$SCAN_NORM"
+while [[ "$rest" =~ $add_re ]]; do
+  add_args="${BASH_REMATCH[2]}"
+  rest="${rest#*"${BASH_REMATCH[0]}"}"
+  whole=0 all=0 paths=0
+  set -f
+  for tok in $add_args; do
+    case "$tok" in
+      .|:/) whole=1 ;;
+      -A|--all) all=1 ;;
+      -*|*">"*) ;;
+      *) paths=1 ;;
+    esac
+  done
+  set +f
+  # -A はパス指定があればその範囲だけなので通す。
+  if (( whole || (all && !paths) )); then
+    echo "BLOCKED: git add -A / git add . is not allowed. Stage files by path." >&2
+    exit 2
+  fi
+done
 
 # Check 6: Block in-place rewrites and interpreter heredocs (use Edit / Write)
 if [[ "$SCAN_NORM" =~ ${CMD_START}(xargs[[:space:]]+)?(sed|perl)([[:space:]]+-[^[:space:]]*)*[[:space:]]+(-[a-zA-Z]*i[a-zA-Z]*|--in-place) ]]; then
