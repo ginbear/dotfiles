@@ -149,7 +149,7 @@ insight の結果と現在の設定を照らし合わせ、以下の観点で分
 
 #### チーム設定（CLAUDE_TEAM.md）
 
-1. `~/.claude/team/` でブランチを作成する
+1. `git -C ~/.claude/team remote -v` の URL を `ghq get` で clone し、その clone でブランチを作成する（`~/.claude/team/` は直接編集しない）
 2. CLAUDE_TEAM.md を Edit ツールで編集する
 3. コミットして push する
 4. `gh pr create` で PR を作成する
@@ -157,8 +157,9 @@ insight の結果と現在の設定を照らし合わせ、以下の観点で分
 
 ```bash
 # ブランチ作成・編集・PR の流れ
-cd ~/.claude/team
-git checkout -b insights-feedback/$(date +%Y%m%d)
+cd <clone の絶対パス>
+git fetch origin
+git switch -c insights-feedback/$(date +%Y%m%d) origin/<デフォルトブランチ>
 # ... Edit で編集 ...
 git add dot_claude/CLAUDE_TEAM.md
 git commit -m "docs: Update CLAUDE_TEAM.md based on insights feedback"
@@ -169,6 +170,6 @@ gh pr create --title "docs: CLAUDE_TEAM.md improvements from insights" --body ".
 ## 注意事項
 
 - CLAUDE.md の肥大化を防ぐため、1回の改善で追加する行数は必要最小限にする
-- 「やってほしいこと」より「やりがちだけどやめてほしいこと」の方が効果が高い傾向がある。禁止事項の追記を優先する
+- 追記の前に、削れる記述を探す。指示は理由とともに「何をするか」で書く
 - 既存の記述と矛盾する提案は、既存側の修正も合わせて提案する
-- チーム設定の PR にはブランチフローがある場合がある。`~/.claude/team/` のデフォルトブランチとリポジトリの運用ルールを確認してから作業する
+- チーム設定の PR にはブランチフローがある場合がある。そのリポジトリのデフォルトブランチと運用ルールを確認してから作業する
