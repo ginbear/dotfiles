@@ -184,13 +184,8 @@
     "refreshInterval": 30
   },
   "env": {
-    "CLAUDE_CODE_PLUGIN_DIRS": "~/.claude/mods/session-links"
-  },
-  "sandbox": {
-    "filesystem": {
-      "allowRead": ["~/.aws"],
-      "allowWrite": ["~/.aws/sso/cache", "~/.aws/cli/cache"]
-    }
+    "CLAUDE_CODE_PLUGIN_DIRS": "~/.claude/mods/session-links",
+    "ANTHROPIC_MODEL": "claude-sonnet-5-6"
   },
   "enabledPlugins": {
     "sre-incident-team@wevox-sre-tools": true,
