@@ -71,6 +71,52 @@ for verb in "git commit" "git push" "gh pr create" "gh pr edit" "gh pr comment" 
   HEAD_PART="${HEAD_PART%%"$verb"*}"
 done
 
+# 同じコマンド内の代入（無ければ HOME / TMPDIR は環境変数）で先頭の変数を置き換える。実在は確かめない。
+expand_var() {
+  local v="$1" name suffix i pattern
+  v="${v//[\"\']/}"
+  for i in 1 2 3; do
+    [[ "$v" =~ ^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?(.*)$ ]] || break
+    name="${BASH_REMATCH[1]}"
+    suffix="${BASH_REMATCH[2]}"
+    pattern="(^|[;&|]|[[:space:]])${name}=(\"[^\"]*\"|'[^']*'|[^[:space:];&|]+)"
+    if [[ "$SCAN_CMD" =~ $pattern ]]; then
+      v="${BASH_REMATCH[2]//[\"\']/}${suffix}"
+    elif [[ "$name" == "HOME" ]]; then
+      v="${HOME}${suffix}"
+    elif [[ "$name" == "TMPDIR" && -n "${TMPDIR:-}" ]]; then
+      v="${TMPDIR%/}${suffix}"
+      break
+    else
+      break
+    fi
+  done
+  [[ "$v" == "~"* ]] && v="${HOME}${v#\~}"
+  printf '%s' "$v"
+}
+
+# cd 先が同じコマンドの worktree add で作られる場合、その元リポジトリを返す（-C 指定が無ければ空）。
+worktree_source() {
+  local want rest="$SCAN_CMD" tok src args
+  local wt_re="git([[:blank:]]+-C[[:blank:]]+([^[:space:]]+))?[[:blank:]]+worktree[[:blank:]]+add(([[:blank:]]+[^[:space:];&|)]+)+)"
+  want=$(expand_var "$1")
+  while [[ "$rest" =~ $wt_re ]]; do
+    src="${BASH_REMATCH[2]}"
+    args="${BASH_REMATCH[3]}"
+    rest="${rest#*"${BASH_REMATCH[0]}"}"
+    set -f
+    for tok in $args; do
+      if [[ $(expand_var "$tok") == "$want" ]]; then
+        set +f
+        printf '%s' "$src"
+        return 0
+      fi
+    done
+    set +f
+  done
+  return 1
+}
+
 # -C/cd 指定なし = cwd がそのまま対象。指定はあるが解決不能、は cwd で代用してよい根拠が無い（別ケース）。
 REPO_UNRESOLVED=0
 RAW_TARGET=""
@@ -83,6 +129,9 @@ apply_target() {
   if resolved=$(resolve_target_dir "$raw" "$SCAN_CMD" "$TARGET_DIR"); then
     TARGET_DIR="$resolved"
     REPO_UNRESOLVED=0
+  elif resolved=$(worktree_source "$raw"); then
+    # これから作る worktree は元リポジトリと remote が同じ。
+    [[ -n "$resolved" ]] && apply_target "$resolved"
   else
     REPO_UNRESOLVED=1
   fi
@@ -98,22 +147,6 @@ else
   done
 fi
 [[ $REPO_UNRESOLVED -eq 1 ]] && TARGET_DIR="/nonexistent-org-term-scan-target"
-
-# 同じコマンド内の代入を辿って先頭の変数を置き換える。実在は確かめない。
-expand_var() {
-  local v="$1" name suffix i pattern
-  v="${v//[\"\']/}"
-  for i in 1 2 3; do
-    [[ "$v" =~ ^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?(.*)$ ]] || break
-    name="${BASH_REMATCH[1]}"
-    suffix="${BASH_REMATCH[2]}"
-    pattern="(^|[;&|]|[[:space:]])${name}=(\"[^\"]*\"|'[^']*'|[^[:space:];&|]+)"
-    [[ "$SCAN_CMD" =~ $pattern ]] || break
-    v="${BASH_REMATCH[2]//[\"\']/}${suffix}"
-  done
-  [[ "$v" == "~"* ]] && v="${HOME}${v#\~}"
-  printf '%s' "$v"
-}
 
 UNRESOLVED_MSG="コミット/push 対象のリポジトリを解決できませんでした（-C/cd の指定先 '${RAW_TARGET}' をこのコマンド内で解決できません）。安全側でブロックします。実パスを指定するか、同じコマンド内で変数を代入してから実行してください。"
 
@@ -204,7 +237,8 @@ only_temp_clones() {
   done
   (( found ))
 }
-if [[ "$SCAN_NORM" == *"git clone"* ]] && ! only_temp_clones; then
+clone_cmd_re="(${CMD_START}|[[:space:]](do|then)[[:space:]]+)git[[:space:]]+clone([[:space:];&|)]|$)"
+if [[ "$SCAN_NORM" =~ $clone_cmd_re ]] && ! only_temp_clones; then
   echo "BLOCKED: git clone is not allowed. Use 'ghq get <repo>' instead." >&2
   exit 2
 fi
@@ -265,17 +299,15 @@ if command -v org-term-scan >/dev/null 2>&1; then
     # --body-file / -F で渡す本文はコマンド文字列に現れないので、中身も検査対象に足す。
     SCAN_TEXT="$COMMAND"
     bsnl=$'\\\n'
-    file_re="(^|[[:space:]])(--body-file|--file|-F)(=|[[:space:]]+)(\"[^\"]*\"|'[^']*'|[^[:space:]]+)"
-    while IFS= read -r seg; do
-      [[ "$seg" =~ (git[[:space:]].*commit|(pr|issue|release)[[:space:]]+(create|edit|comment)) ]] || continue
-      while [[ "$seg" =~ $file_re ]]; do
-        body_file="${BASH_REMATCH[4]}"
-        seg="${seg#*"${BASH_REMATCH[0]}"}"
-        body_file=$(expand_var "$body_file")
-        [[ "$body_file" == /* ]] || body_file="${TARGET_DIR%/}/${body_file}"
-        [[ -f "$body_file" ]] && SCAN_TEXT="${SCAN_TEXT}${NL}$(cat "$body_file")"
-      done
-    done < <(printf '%s\n' "${SCAN_CMD//"$bsnl"/ }" | tr ';&|' $'\n\n\n')
+    file_re="(^|[[:space:]])(--body-file|--notes-file|--file|-F)(=|[[:space:]]+)(\"[^\"]*\"|'[^']*'|[^[:space:];&|)]+)"
+    rest="${SCAN_CMD//"$bsnl"/ }"
+    while [[ "$rest" =~ $file_re ]]; do
+      body_file="${BASH_REMATCH[4]}"
+      rest="${rest#*"${BASH_REMATCH[0]}"}"
+      body_file=$(expand_var "$body_file")
+      [[ "$body_file" == /* ]] || body_file="${TARGET_DIR%/}/${body_file}"
+      [[ -f "$body_file" ]] && SCAN_TEXT="${SCAN_TEXT}${NL}$(cat "$body_file")"
+    done
 
     # 対象ごとに1回ずつ検査し、1つでも引っかかればブロックする。全ての対象が非公開 org のときだけ素通りする。
     DIR_SCAN=1

@@ -70,7 +70,7 @@ if [[ "$SCAN" =~ $push_re ]]; then
 fi
 
 # 本文は heredoc や --body-file にあるので、メンションだけは元のコマンドと本文ファイルを走査する。
-gh_body_re="${START}gh[[:space:]]+((pr|issue)[[:space:]]+(create|edit|comment|review)([[:space:]]|$)|api[[:space:]][^;&|]*[[:space:]](-f|-F|--field|--raw-field|--input|-X|--method)([[:space:]=]|$))"
+gh_body_re="${START}gh[[:space:]]+((pr|issue)[[:space:]]+(create|edit|comment|review)([[:space:]]|$)|api([[:space:]][^;&|]*)?[[:space:]](-f|-F|--field|--raw-field|--input|-X|--method)([[:space:]=]|$))"
 if [[ "$SCAN" =~ $gh_body_re ]]; then
   # --jq / -q の式（`@tsv` 等）は本文ではないので除く。
   BODY="$COMMAND"
