@@ -12,7 +12,7 @@ Zenn の技術記事を執筆・レビューするスキル。
 
 ```bash
 # ghq 管理下の zenn リポジトリ
-$(ghq root)/github.com/$(git config user.name)/zenn/articles/
+~/ghq/github.com/ginbear/zenn/articles/
 ```
 
 ## frontmatter

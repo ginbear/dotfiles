@@ -69,17 +69,19 @@ HEADER
 
 # workspace がある場合は workspace select を先に実行（各 Bash 呼び出しはシェルが独立するため）
 # -target が指定されている場合は -target=<resource> を付与（複数可、apply時に再指定は不要）
-cd <実行ディレクトリの絶対パス> && <terraform or terragrunt> workspace select <workspace> && <terraform or terragrunt> plan -out="$PLAN_FILE" [-target=<resource> ...] 2>&1 | tee -a "$LOG_FILE"
+set -o pipefail  # tee ではなく terraform の終了コードを見る
+cd <実行ディレクトリの絶対パス> && <terraform or terragrunt> workspace select <workspace> && <terraform or terragrunt> plan -out="$PLAN_FILE" [-target=<resource> ...] 2>&1 | tee -a "$LOG_FILE" || exit 1
 
 # 作成直後に checksum を記録し、PLAN_FILE のパスと checksum をこのステップの出力として明示する
 PLAN_SHA256=$(shasum -a 256 "$PLAN_FILE" | awk '{print $1}')
 echo "PLAN_FILE=${PLAN_FILE}"     | tee -a "$LOG_FILE"
 echo "PLAN_SHA256=${PLAN_SHA256}" | tee -a "$LOG_FILE"
+echo "LOG_FILE=${LOG_FILE}"       | tee -a "$LOG_FILE"
 ```
 
 - `PLAN_FILE` は `~/terraform-logs/` 配下に保存する（リポジトリ配下に置かない。gitignore 対象かどうかを気にする必要がなくなる。plan ファイルには state のスナップショットが含まれるため機密情報を含みうる点に留意）
 - plan の出力を確認し、期待した差分のみであることを確認する。想定外の差分がある場合はここで止めてユーザーに報告する
-- **重要**: このステップの出力に表示された `PLAN_FILE` と `PLAN_SHA256` の値を、以降の Step 3・Step 4 で**そのまま文字列コピーして使う**。別の Bash 呼び出し（シェルが独立している）で `date` 等を使って再計算・再構成しては絶対にならない。値が手元にない場合は推測せず Step 2 をやり直す
+- **重要**: このステップの出力に表示された `PLAN_FILE`・`PLAN_SHA256`・`LOG_FILE` の値を、以降の Step 3・Step 4 で**そのまま文字列コピーして使う**。別の Bash 呼び出し（シェルが独立している）で `date` 等を使って再計算・再構成しては絶対にならない。値が手元にない場合は推測せず Step 2 をやり直す
 
 ## Step 3: 適用前の最終確認（必須の人間チェックポイント）
 
@@ -89,14 +91,12 @@ Step 2 の plan 出力から、以下を整理してユーザーに提示する:
 - **結果サマリー**: `Plan: N to add, N to change, N to destroy` の行
 - **変更内容サマリー**: リソースごとの diff を簡潔に（何が add/change/destroy されるか、change の場合は変更前後の値）
 
-その上で、**Step 2 で得た `PLAN_FILE` の絶対パスと `PLAN_SHA256`** を提示する。加えて、ユーザーが plan 全文を自分の手元で確認できる `show` コマンドを組み立て、**クリップボードにコピーする**（長いコマンドはチャット上で折り返され、コピペ時に途切れる/整形が崩れることがあるため、テキストとして貼るだけでなく必ずクリップボード経由でも渡す）:
+その上で、**Step 2 で得た `PLAN_FILE` の絶対パスと `PLAN_SHA256`** を提示する。加えて、ユーザーが plan 全文を自分の手元で確認できる `show` コマンドをコードブロックで示し、`/copy` でコピーできると伝える（長いコマンドは折り返しで崩れることがある）:
 
 ```bash
-# macOS の場合。<terraform or terragrunt> / -chdir の要否は Step 2 と揃える
-echo '<terraform or terragrunt> -chdir=<実行ディレクトリの絶対パス> show "<PLAN_FILE>"' | pbcopy
+# <terraform or terragrunt> / -chdir の要否は Step 2 と揃える
+<terraform or terragrunt> -chdir=<実行ディレクトリの絶対パス> show "<PLAN_FILE>"
 ```
-
-コピー後、「plan 確認用のコマンドをクリップボードにコピーしました。ターミナルに貼り付けて全文を確認できます」とユーザーに伝える。
 
 **明示的な適用の意思表示（「apply して」等）をチャット上で得るまで次に進まない**。この確認は毎回省略しない。特に prd 環境では必須。
 
@@ -105,9 +105,11 @@ echo '<terraform or terragrunt> -chdir=<実行ディレクトリの絶対パス>
 ユーザーの確認が得られたら、Step 2 で確定した `PLAN_FILE`（文字列コピーしたもの）に対して、apply 直前に checksum を再照合してから適用する。
 
 ```bash
-# PLAN_FILE / EXPECTED_SHA256 は Step 2 の出力からそのまま埋め込む（再計算しない）
+# PLAN_FILE / EXPECTED_SHA256 / LOG_FILE は Step 2 の出力からそのまま埋め込む（再計算しない）
 PLAN_FILE="<Step2で確認したPLAN_FILEの絶対パス>"
 EXPECTED_SHA256="<Step2で確認したPLAN_SHA256>"
+LOG_FILE="<Step2で確認したLOG_FILEの絶対パス>"
+set -o pipefail
 
 ACTUAL_SHA256=$(shasum -a 256 "$PLAN_FILE" | awk '{print $1}')
 if [ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]; then
@@ -198,10 +200,10 @@ EOF
 
 ## Step 9: 後片付け
 
-plan ファイル（`$PLAN_FILE`）を削除する。state のスナップショットを含むため、不要になったら残さない。
+Step 2 の plan ファイルを削除する。state のスナップショットを含むため、不要になったら残さない。
 
 ```bash
-rm -f "$PLAN_FILE"
+rm -f "<Step2で確認したPLAN_FILEの絶対パス>"
 ```
 
 ## 注意事項
